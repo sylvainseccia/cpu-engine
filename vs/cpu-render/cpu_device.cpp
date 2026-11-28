@@ -544,6 +544,13 @@ void cpu_device::DrawSprite(cpu_sprite* pSprite)
 	DrawTexture(pSprite->pTexture, pSprite->x-pSprite->anchorX, pSprite->y-pSprite->anchorY);
 }
 
+void cpu_device::DrawSpriteTransformed(cpu_sprite* pSprite)
+{
+	cpu_rt& rt = *GetRT();
+	byte* dst = (byte*)rt.colorBuffer.data();
+	cpu_img32::BlitTransformed(pSprite->pTexture->bgra, pSprite->pTexture->width, pSprite->pTexture->height, dst, rt.width, rt.height, (float)pSprite->x, (float)pSprite->y, (float)pSprite->anchorX, (float)pSprite->anchorY, pSprite->GetScaleX(), pSprite->GetScaleY(), pSprite->angle, pSprite->alpha, pSprite->filter);
+}
+
 void cpu_device::DrawHorzLine(int x1, int x2, int y, XMFLOAT3& color)
 {
 	cpu_rt& rt = *GetRT();

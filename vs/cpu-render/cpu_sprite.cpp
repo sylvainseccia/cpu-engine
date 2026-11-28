@@ -9,6 +9,14 @@ cpu_sprite::cpu_sprite()
 	anchorX = 0;
 	anchorY = 0;
 	visible = true;
+
+	width = 0;
+	height = 0;
+	scaleX = 1;
+	scaleY = 1;
+	angle = 0;
+	alpha = 1;
+	filter = cpu_img32::CPU_FILTER::NEAREST;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -22,4 +30,32 @@ void cpu_sprite::CenterAnchor()
 		anchorX = pTexture->width/2;
 		anchorY = pTexture->height/2;
 	}
+}
+
+bool cpu_sprite::IsIdentity() const
+{
+	return GetScaleX() == 1 && GetScaleY() == 1 && angle == 0 && alpha == 1;
+}
+
+float cpu_sprite::GetDisplayWidth() const
+{
+	float base = (width > 0) ? width : (pTexture ? pTexture->width : 0);
+	return base * scaleX;
+}
+float cpu_sprite::GetDisplayHeight() const
+{
+	float base = (height > 0) ? height : (pTexture ? pTexture->height : 0);
+	return base * scaleY;
+}
+float cpu_sprite::GetScaleX() const
+{
+	if ( pTexture )
+		return GetDisplayWidth() / pTexture->width;
+	return scaleX;
+}
+float cpu_sprite::GetScaleY() const
+{
+	if ( pTexture )
+		return GetDisplayHeight() / pTexture->height;
+	return scaleY;
 }
