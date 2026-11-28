@@ -3,6 +3,14 @@
 namespace cpu_img32
 {
 
+enum class CPU_FILTER
+{
+	NEAREST,
+	BILINEAR,
+	BOX,
+	AUTO
+};
+
 void Free();
 
 // Premultiplied alpha SRC-over DST blit with clipping.
@@ -29,6 +37,8 @@ static inline void clip_blit_rect(int srcW, int srcH, int dstW, int dstH, int& s
 	if (w <= 0 || h <= 0) { w = h = 0; }
 }
 
+
+
 static inline uint32_t div255_u32(uint32_t x)
 {
 	// exact for 0..65025
@@ -45,6 +55,8 @@ static inline __m128i div255_epu16_sse2(__m128i x)
 }
 
 void AlphaBlend(const byte* src, int srcW, int srcH, byte* dst, int dstW, int dstH, int srcX, int srcY, int dstX, int dstY, int blitW, int blitH, XMFLOAT3* pTint = nullptr);
+
+void BlitTransformed(const byte* src, int srcW, int srcH, byte* dst, int dstW, int dstH, float posX, float posY, float anchorX, float anchorY, float scaleX, float scaleY, float angle, float alpha, CPU_FILTER filter);
 
 void Premultiply(const byte* src, byte* dst, int width, int height);
 

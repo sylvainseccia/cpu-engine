@@ -148,6 +148,285 @@ void AlphaBlend(const byte* src, int srcW, int srcH, byte* dst, int dstW, int ds
 		}
 	}
 }
+namespace
+{
+constexpr ui32 RB_MASK = 0x00FF00FF;
+
+inline ui32 ScalePixel(ui32 p, ui32 f)
+{
+	return (((p & RB_MASK) * f >> 8) & RB_MASK) | ((((p >> 8) & RB_MASK) * f) & ~RB_MASK);
+}
+
+inline ui32 LerpPixel(ui32 p, ui32 q, ui32 t)
+{
+	ui32 it = 256 - t;
+	ui32 rb = (((p & RB_MASK) * it + (q & RB_MASK) * t) >> 8) & RB_MASK;
+	ui32 ag = (((p >> 8) & RB_MASK) * it + ((q >> 8) & RB_MASK) * t) & ~RB_MASK;
+	return rb | ag;
+}
+
+inline void BlendPixel(ui32& d, ui32 s)
+{
+	ui32 a = s >> 24;
+	if ( a == 0 )
+		return;
+	if ( a == 255 )
+	{
+		d = s;
+		return;
+	}
+	ui32 ia = 255 - a;
+	ui32 rb = (d & RB_MASK) * ia;
+	ui32 ag = ((d >> 8) & RB_MASK) * ia;
+	rb = ((rb + 0x00800080 + ((rb >> 8) & RB_MASK)) >> 8) & RB_MASK;
+	ag = ((ag + 0x00800080 + ((ag >> 8) & RB_MASK)) >> 8) & RB_MASK;
+	d = s + (rb | (ag << 8));
+}
+
+bool ClipSpan(double t0, double dt, int size, int& k0, int& k1)
+{
+	if ( dt == 0.0 )
+		return t0 >= 0.0 && t0 < size;
+
+	double a = std::clamp(-t0 / dt, -1e9, 1e9);
+	double b = std::clamp((size - t0) / dt, -1e9, 1e9);
+	int lo, hi;
+	if ( dt > 0.0 )
+	{
+		lo = (int)std::ceil(a);
+		hi = (int)std::ceil(b) - 1;
+	}
+	else
+	{
+		lo = (int)std::floor(b) + 1;
+		hi = (int)std::floor(a);
+	}
+	k0 = std::max(k0, lo);
+	k1 = std::min(k1, hi);
+	return k0 <= k1;
+}
+
+struct BlitParams
+{
+	const ui32* texels;
+	int texW;
+	int texH;
+	ui32* dst;
+	int dstW;
+	int xMin, xMax, yMin, yMax;
+	double posX, posY;
+	double anchorX, anchorY;
+	double cosA, sinA;
+	double invSX, invSY;
+	ui32 fade;
+};
+
+template <bool ROTATED, cpu_img32::CPU_FILTER QUALITY, bool FADE>
+void BlitRows(const BlitParams& p)
+{
+	const int maxU = p.texW - 1;
+	const int maxV = p.texH - 1;
+	const double du = p.cosA * p.invSX;
+	const double dv = -p.sinA * p.invSY;
+	const int duFix = (int)std::lround(du * 65536.0);
+	const int dvFix = (int)std::lround(dv * 65536.0);
+
+	for ( int y = p.yMin; y <= p.yMax; y++ )
+	{
+		double dx = p.xMin + 0.5 - p.posX;
+		double dy = y + 0.5 - p.posY;
+		double u0 = (dx * p.cosA + dy * p.sinA) * p.invSX + p.anchorX;
+		double v0 = (-dx * p.sinA + dy * p.cosA) * p.invSY + p.anchorY;
+
+		int k0 = 0;
+		int k1 = p.xMax - p.xMin;
+		if ( ClipSpan(u0, du, p.texW, k0, k1) == false || ClipSpan(v0, dv, p.texH, k0, k1) == false )
+			continue;
+
+		int uFix = (int)std::lround((u0 + du * k0) * 65536.0);
+		int vFix = (int)std::lround((v0 + dv * k0) * 65536.0);
+		ui32* d = p.dst + y * p.dstW + p.xMin + k0;
+
+		const ui32* row0 = nullptr;
+		const ui32* row1 = nullptr;
+		ui32 ty = 0;
+		int miny;
+		int maxy;
+		if constexpr ( ROTATED == false )
+		{
+			if constexpr ( QUALITY == cpu_img32::CPU_FILTER::BOX )
+			{
+				miny = fmax(vFix / 65536.0 - std::abs(p.invSY) / 2, 0);
+				maxy = fmin(vFix / 65536.0 + std::abs(p.invSY) / 2, maxV);
+			}
+			else if constexpr ( QUALITY == cpu_img32::CPU_FILTER::BILINEAR )
+			{
+				int vf = vFix - 32768;
+				int y0 = vf >> 16;
+				ty = (vf >> 8) & 0xFF;
+				row0 = p.texels + std::clamp(y0, 0, maxV) * p.texW;
+				row1 = p.texels + std::clamp(y0 + 1, 0, maxV) * p.texW;
+			}
+			else
+			{
+
+				row0 = p.texels + std::clamp(vFix >> 16, 0, maxV) * p.texW;
+			}
+		}
+
+		for ( int k = k0; k <= k1; k++, d++ )
+		{
+			ui32 s;
+			if constexpr ( QUALITY == cpu_img32::CPU_FILTER::BOX )
+			{
+				if constexpr ( ROTATED )
+				{
+					miny = fmax(vFix / 65536.0 - std::abs(p.invSY) / 2, 0);
+					maxy = fmin(vFix / 65536.0 + std::abs(p.invSY) / 2, maxV);
+				}
+
+				double ud = uFix / 65536.0;
+				int minx = fmax(ud - std::abs(p.invSX) / 2, 0);
+				int maxx = fmin(ud + std::abs(p.invSX) / 2, maxU);
+
+				ui32 col[4] = {0, 0, 0, 0};
+
+				for ( int py = miny; py <= maxy; py++ )
+				{
+					for ( int px = minx; px <= maxx; px++ )
+					{
+						const ui32* preoir = p.texels + py * p.texW + px;
+						for ( int count = 0; count < 4; count++ )
+						{
+							col[count] += (*(preoir) >> 8 * count) & 0xFF;
+						}
+					}
+				}
+
+				int pixelCount = (maxy - miny + 1) * (maxx - minx + 1);
+
+				for ( int count = 0; count < 4; count++ )
+				{
+					col[count] /= pixelCount;
+				}
+				s = (col[0] | col[1] << 8 | col[2] << 16 | col[3] << 24);
+			}
+			else if constexpr ( QUALITY == cpu_img32::CPU_FILTER::BILINEAR )
+			{
+				int uf = uFix - 32768;
+				int x0 = uf >> 16;
+				ui32 tx = (uf >> 8) & 0xFF;
+				int xa = std::clamp(x0, 0, maxU);
+				int xb = std::clamp(x0 + 1, 0, maxU);
+				if constexpr ( ROTATED )
+				{
+					int vf = vFix - 32768;
+					int y0 = vf >> 16;
+					ty = (vf >> 8) & 0xFF;
+					row0 = p.texels + std::clamp(y0, 0, maxV) * p.texW;
+					row1 = p.texels + std::clamp(y0 + 1, 0, maxV) * p.texW;
+				}
+				s = LerpPixel(LerpPixel(row0[xa], row0[xb], tx), LerpPixel(row1[xa], row1[xb], tx), ty);
+			}
+			else
+			{
+				if constexpr ( ROTATED )
+					row0 = p.texels + std::clamp(vFix >> 16, 0, maxV) * p.texW;
+				s = row0[std::clamp(uFix >> 16, 0, maxU)];
+			}
+
+			if constexpr ( FADE )
+				s = ScalePixel(s, p.fade);
+
+			BlendPixel(*d, s);
+
+			uFix += duFix;
+			if constexpr ( ROTATED )
+				vFix += dvFix;
+		}
+	}
+}
+
+using BlitFn = void (*)(const BlitParams&);
+constexpr BlitFn s_blitTable[12] = {
+    BlitRows<false, cpu_img32::CPU_FILTER::NEAREST, false>,
+    BlitRows<false, cpu_img32::CPU_FILTER::NEAREST, true>,
+    BlitRows<false, cpu_img32::CPU_FILTER::BILINEAR, false>,
+    BlitRows<false, cpu_img32::CPU_FILTER::BILINEAR, true>,
+    BlitRows<false, cpu_img32::CPU_FILTER::BOX, false>,
+    BlitRows<false, cpu_img32::CPU_FILTER::BOX, true>,
+    BlitRows<true, cpu_img32::CPU_FILTER::NEAREST, false>,
+    BlitRows<true, cpu_img32::CPU_FILTER::NEAREST, true>,
+    BlitRows<true, cpu_img32::CPU_FILTER::BILINEAR, false>,
+    BlitRows<true, cpu_img32::CPU_FILTER::BILINEAR, true>,
+    BlitRows<true, cpu_img32::CPU_FILTER::BOX, false>,
+    BlitRows<true, cpu_img32::CPU_FILTER::BOX, true>,
+};
+} // namespace
+
+void BlitTransformed(const byte* src, int srcW, int srcH, byte* dst, int dstW, int dstH, float posX, float posY, float anchorX, float anchorY, float scaleX, float scaleY, float angle, float alpha, CPU_FILTER filter)
+{
+
+	if ( src == nullptr || dst == nullptr )
+		return;
+	if ( scaleX == 0.f || scaleY == 0.f || alpha <= 0.f )
+		return;
+
+	ui32 fade = (ui32)std::lround(std::clamp(alpha, 0.f, 1.f) * 256.f);
+	if ( fade == 0 )
+		return;
+
+	BlitParams p;
+	p.texels = (const ui32*)src;
+	p.texW = srcW;
+	p.texH = srcH;
+	p.dst = (ui32*)dst;
+	p.dstW = dstW;
+	p.posX = posX;
+	p.posY = posY;
+	p.anchorX = anchorX;
+	p.anchorY = anchorY;
+	p.cosA = std::cos(angle);
+	p.sinA = std::sin(angle);
+	p.invSX = 1.0 / scaleX;
+	p.invSY = 1.0 / scaleY;
+	p.fade = fade;
+
+	const double cornerX[4] = {-anchorX, p.texW - anchorX, -anchorX, p.texW - anchorX};
+	const double cornerY[4] = {-anchorY, -anchorY, p.texH - anchorY, p.texH - anchorY};
+	double minX = DBL_MAX, minY = DBL_MAX, maxX = -DBL_MAX, maxY = -DBL_MAX;
+	for ( int i = 0; i < 4; i++ )
+	{
+		double cx = cornerX[i] * scaleX;
+		double cy = cornerY[i] * scaleY;
+		double x = cx * p.cosA - cy * p.sinA + posX;
+		double y = cx * p.sinA + cy * p.cosA + posY;
+		minX = std::min(minX, x);
+		minY = std::min(minY, y);
+		maxX = std::max(maxX, x);
+		maxY = std::max(maxY, y);
+	}
+
+	p.xMin = std::max((int)std::floor(minX), 0);
+	p.yMin = std::max((int)std::floor(minY), 0);
+	p.xMax = std::min((int)std::ceil(maxX), dstW - 1);
+	p.yMax = std::min((int)std::ceil(maxY), dstH - 1);
+	if ( p.xMin > p.xMax || p.yMin > p.yMax )
+		return;
+
+	if ( filter == cpu_img32::CPU_FILTER::AUTO )
+	{
+		if ( abs(scaleX) < 0.5f || abs(scaleY) < 0.5f )
+			filter = cpu_img32::CPU_FILTER::BOX;
+		else
+			filter = cpu_img32::CPU_FILTER::BILINEAR;
+	}
+
+	bool rotated = angle != 0.f;
+	bool faded = fade < 256;
+
+	s_blitTable[(rotated ? 6 : 0) + (int)filter * 2 + (faded ? 1 : 0)](p);
+}
 
 // Premultiply RGBA8 in-place (or src->dst) : RGB = RGB * A / 255, A unchanged.
 // Reuses helper(s): div255_epu16 / div255_epu16_sse2 / div255_u32 from previous code.
