@@ -41,6 +41,7 @@ public:
 	void DrawText(cpu_font* pFont, cstr text, int x, int y, int align = CPU_TEXT_LEFT, XMFLOAT3* pTint = nullptr);
 	void DrawTexture(cpu_texture* pTexture, int x, int y);
 	void DrawSprite(cpu_sprite* pSprite);
+	void DrawSpriteTransformed(cpu_sprite* pSprite);
 	void DrawHorzLine(int x1, int x2, int y, XMFLOAT3& color);
 	void DrawVertLine(int y1, int y2, int x, XMFLOAT3& color);
 	void DrawRectangle(int x, int y, int w, int h, XMFLOAT3& color);
