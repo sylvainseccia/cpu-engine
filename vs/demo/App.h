@@ -33,6 +33,7 @@ private:
 
 	// UI
 	cpu_sprite* m_pSprite;
+	cpu_sprite* m_pFlipSprite;
 
 	// Shader
 	cpu_material m_materialShip;

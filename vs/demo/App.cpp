@@ -1,3 +1,4 @@
+#include "cpu_img32.h"
 #include "pch.h"
 
 App::App()
@@ -71,6 +72,13 @@ void App::OnStart()
 	m_pSprite->x = 40;
 	m_pSprite->y = 0;
 
+	m_pFlipSprite = cpuEngine.CreateSprite();
+	m_pFlipSprite->pTexture = &m_textureBird;
+	m_pFlipSprite->CenterAnchor();
+	m_pFlipSprite->x = 40;
+	m_pFlipSprite->y = 150;
+	m_pFlipSprite->filter = cpu_img32::CPU_FILTER::BOX;
+
 	// Shader
 	m_materialShip.color = cpu::ToColor(255, 128, 0);
 	m_materialMissile.ps = MissileShader;
@@ -140,6 +148,15 @@ void App::OnUpdate()
 
 	// Move sprite
 	m_pSprite->y = 60 + cpu::RoundToInt(sinf(time)*20.0f);
+	m_pSprite->angle += 1 * dt;
+	m_pSprite->scaleX = 1 + (sinf(time) * 0.5f);
+	m_pSprite->scaleY = 1 + (sinf(time) * 0.5f);
+	m_pSprite->alpha = 1 - (sinf(time) * 0.5f);
+
+	m_pFlipSprite->scaleX = sinf(time);
+	m_pFlipSprite->scaleY = cosf(time);
+
+
 
 	// Turn earth
 	m_pEarth->transform.AddYPR(-dt);
@@ -255,7 +272,7 @@ void App::OnRender(int pass)
 
 void App::MissileShader(cpu_ps_io& io)
 {
-	// garder seulement le rouge du pixel éclairé
+	// garder seulement le rouge du pixel ï¿½clairï¿½
 	io.color.x = io.p.color.x;
 }
 

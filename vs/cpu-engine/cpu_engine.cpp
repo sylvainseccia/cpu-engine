@@ -876,7 +876,10 @@ void cpu_engine::Render_UI()
 		if ( pSprite->IsActive()==false || pSprite->visible==false || pSprite->pTexture==nullptr )
 			continue;
 
-		m_device.DrawSprite(pSprite);
+		if ( pSprite->IsIdentity() )
+			m_device.DrawSprite(pSprite);
+		else
+			m_device.DrawSpriteTransformed(pSprite);
 	}
 }
 
